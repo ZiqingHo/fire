@@ -25,7 +25,8 @@ pre_initial(
   epsilon = 1e-06,
   is.classification = FALSE,
   num_class = NULL,
-  kernel_class = NULL
+  kernel_class = NULL,
+  base_gram = NULL
 )
 }
 \arguments{
@@ -68,6 +69,9 @@ pre_initial(
 \item{num_class}{Number of classes}
 
 \item{kernel_class}{Kernel function for class}
+
+\item{base_gram}{Optional precomputed training Gram matrix before the linear offset,
+constant kernel term, or class kernel is applied.}
 }
 \value{
 List containing two vectors of the initial values for EM algorithm:

@@ -82,6 +82,16 @@ fire.matrix <- function(X, Y, dat_T,
   # precompute G
   G = gmat(kernels = kernels, kernels_params = kernels_params, dat = dat_T, center = center, std = std)
 
+  # The training distances and unscaled observation kernel are fixed across starts.
+  nmat <- Kronecker_norm_mat(X = X, G = G, alpha = c(1), constant = constant_g,
+                             Index = Index, os_type = os_type, cores = cores,
+                             sample_id = 1, tol = tol)
+  base_gram <- iprior_base_gram(nmat, kernel_iprior, iprior_param)
+  H.tilde <- base_gram
+  # Historically the linear offset is used for fitting only.
+  if (kernel_iprior == "linear") H.tilde <- H.tilde + iprior_param
+  if (constant_h) H.tilde <- 1 + H.tilde
+
   # If asymptote is TRUE, use pre_initial to get initial points
   if (asymptote) {
     pre_init_result = pre_initial(X = X, Y = Y, dat_T = dat_T,
@@ -90,7 +100,7 @@ fire.matrix <- function(X, Y, dat_T,
                                   Index = Index, kernel_iprior = kernel_iprior, iprior_param = iprior_param,
                                   constant_g = constant_g, constant_h = constant_h,
                                   os_type = os_type, cores = cores,
-                                  sample_id = 1, epsilon = epsilon)
+                                  sample_id = 1, epsilon = epsilon, base_gram = base_gram)
     init_points = list(
       list(lambda = pre_init_result$lambda[1], noise = pre_init_result$lambda[2]),
       list(lambda = pre_init_result$sigma[1], noise = pre_init_result$sigma[2])
@@ -118,25 +128,6 @@ fire.matrix <- function(X, Y, dat_T,
     W = diag(N)
     loglik = noise_est = lambda_est = c()
     w_est = list()
-
-    # Precompute H.tilde
-    nmat = Kronecker_norm_mat(X = X, G = G,
-                              alpha = c(1), constant = constant_g,
-                              Index = Index,  os_type = os_type, cores = cores, sample_id = 1, tol = tol)
-    # Generate Gram matrix based on I-prior kernel choice
-    if (kernel_iprior == 'cfbm') {
-      H.tilde <- cfbm_rkhs_kron(nmat = nmat, Hurst = iprior_param)
-    } else if (kernel_iprior == 'rbf') {
-      H.tilde <- rbf_rkhs_kron(nmat = nmat, lengthscale = iprior_param)
-    } else if (kernel_iprior == 'linear') {
-      H.tilde <- nmat + iprior_param
-    }else if (kernel_iprior == 'poly'){
-      H.tilde <-  (nmat + iprior_param[2])^iprior_param[1]
-    }
-
-    if(constant_h){
-      H.tilde <- 1 + H.tilde
-    }
 
     # Start iteration
     niter = 0

@@ -24,6 +24,8 @@
 #' @param is.classification Logical indicating whether it is classification problem
 #' @param num_class Number of classes
 #' @param kernel_class Kernel function for class
+#' @param base_gram Optional precomputed training Gram matrix before the linear offset,
+#'   constant kernel term, or class kernel is applied.
 #'
 #' @return List containing two vectors of the initial values for EM algorithm:
 #' \itemize{
@@ -66,46 +68,24 @@ pre_initial <- function(X, Y, dat_T, kernels, kernels_params, center = FALSE, st
                         Index, kernel_iprior = 'cfbm', iprior_param = NULL,
                         constant_g = TRUE, constant_h = FALSE, os_type = "Apple", cores = NULL, sample_id = 1,
                         epsilon = 1e-6,
-                        is.classification = FALSE, num_class = NULL, kernel_class = NULL) {
+                        is.classification = FALSE, num_class = NULL, kernel_class = NULL,
+                        base_gram = NULL) {
 
-  m <- length(kernels)
   N <- length(Y)
 
-  # Convert tensor to list if needed
-  if (m != 1) {
-    if (!is.list(X)) {
-      X <- tensor_sample(X, sample_id = sample_id)
+  if (is.null(base_gram)) {
+    m <- length(kernels)
+    if (m != 1 && !is.list(X)) X <- tensor_sample(X, sample_id = sample_id)
+    if (is.null(G)) {
+      G <- gmat(kernels = kernels, kernels_params = kernels_params,
+                dat = dat_T, center = center, std = std)
     }
+    nmat <- Kronecker_norm_mat(X = X, G = G, alpha = rep(1, m),
+                               constant = constant_g, Index = Index,
+                               os_type = os_type, cores = cores, sample_id = sample_id)
+    base_gram <- iprior_base_gram(nmat, kernel_iprior, iprior_param)
   }
-
-  # Compute Gram matrix and norm matrix
-  if(is.null(G)){
-    G <- gmat(kernels = kernels, kernels_params = kernels_params,
-              dat = dat_T, center = center, std = std)
-  }
-
-  nmat <- Kronecker_norm_mat(X = X, G = G, alpha = rep(1, length(kernels)),
-                             constant = constant_g, Index = Index,
-                             os_type = os_type, cores = cores, sample_id = sample_id)
-
-  # Generate Gram matrix based on I-prior kernel choice
-  if (kernel_iprior == 'cfbm') {
-    if (is.null(iprior_param)) {
-      iprior_param <- 0.5
-    }
-    H.tilde <- cfbm_rkhs_kron(nmat = nmat, Hurst = iprior_param)
-  } else if (kernel_iprior == 'rbf') {
-    if (is.null(iprior_param)) {
-      iprior_param <- 1
-    }
-    H.tilde <- rbf_rkhs_kron(nmat = nmat, lengthscale = iprior_param)
-  } else if (kernel_iprior == 'linear') {
-    H.tilde <- nmat
-  } else {
-    stop(paste("Unsupported kernel_iprior:", kernel_iprior,
-               "- must be 'cfbm', 'rbf', or 'linear'"))
-  }
-
+  H.tilde <- base_gram
   if(constant_h){
     H.tilde <- 1 + H.tilde
   }
@@ -143,4 +123,19 @@ pre_initial <- function(X, Y, dat_T, kernels, kernels_params, center = FALSE, st
 
   return(list(lambda = c(sqrt(epsilon * lambda.tilde), epsilon),
               sigma = c(lambda, sigma)))
+}
+
+# Observation kernel shared by matrix fitting and asymptotic initialization.
+iprior_base_gram <- function(nmat, kernel_iprior, iprior_param) {
+  if (kernel_iprior == "cfbm") {
+    if (is.null(iprior_param)) iprior_param <- 0.5
+    return(cfbm_rkhs_kron(nmat = nmat, Hurst = iprior_param))
+  }
+  if (kernel_iprior == "rbf") {
+    if (is.null(iprior_param)) iprior_param <- 1
+    return(rbf_rkhs_kron(nmat = nmat, lengthscale = iprior_param))
+  }
+  if (kernel_iprior == "linear") return(nmat)
+  stop(paste("Unsupported kernel_iprior:", kernel_iprior,
+             "- must be 'cfbm', 'rbf', or 'linear'"))
 }

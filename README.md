@@ -32,7 +32,7 @@ Key features include:
 You can install the development version from GitHub:
 
 ``` r
-install.packages("devtools")
-devtools::install_github("ZiqingHo/fire")
+install.packages("pak")
+pak::pak("ZiqingHo/fire")
 library(fire)
 ```

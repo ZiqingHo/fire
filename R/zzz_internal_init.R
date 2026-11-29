@@ -71,8 +71,6 @@ pre_initial <- function(X, Y, dat_T, kernels, kernels_params, center = FALSE, st
                         is.classification = FALSE, num_class = NULL, kernel_class = NULL,
                         base_gram = NULL) {
 
-  N <- length(Y)
-
   if (is.null(base_gram)) {
     m <- length(kernels)
     if (m != 1 && !is.list(X)) X <- tensor_sample(X, sample_id = sample_id)
@@ -101,7 +99,11 @@ pre_initial <- function(X, Y, dat_T, kernels, kernels_params, center = FALSE, st
     H.tilde <- kronecker(H.tilde, H.group)
   }
   # Eigendecomposition
-  eigen.Htilde <- eigen(H.tilde, symmetric = TRUE)
+  iprior_initial_from_spectrum(eigen(H.tilde, symmetric = TRUE), Y, epsilon)
+}
+
+iprior_initial_from_spectrum <- function(eigen.Htilde, Y, epsilon) {
+  N <- length(Y)
   U <- eigen.Htilde$values
   V <- eigen.Htilde$vectors
 

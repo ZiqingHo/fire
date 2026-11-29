@@ -33,6 +33,7 @@
 #'   \item{\code{os_type}: Operating system type for compatibility ("Apple" or "Windows", default "Apple")}
 #'   \item{\code{cores}: Number of cores for parallel computation (default: detectCores() - 1)}
 #'   \item{\code{asymptote}: Logical to use asymptotic initial values (default TRUE)}
+#'   \item{\code{fast_brownian}: Use the weighted-increment and spectral EM solver for eligible one-dimensional cfbm domain kernels with Hurst 0.5 (matrix inputs, default TRUE). Set FALSE to use the dense matrix solver.}
 #'   \item{\code{sample_id}: Which mode contains samples (default 1)}
 #'   \item{\code{epsilon}: Small positive constant in initialisation of EM algorithm (default 1)}
 #' }
@@ -45,8 +46,10 @@
 #' }
 #'
 #' @return An \code{fire_matrix} or \code{fire_tensor} object. The \code{print()} and \code{summary()} methods display the model information.
+#' For matrix fits, \code{attr(fit, "solver")} reports \code{"brownian"} or \code{"dense"}.
 #'
 #' @seealso \code{\link{kernels_fire}}, \code{\link{Manure}}, \code{\link{Housing}}
+#' For the Brownian solver, see \code{\link{fire_cfbm_geometry}} and \code{\link{fire_cfbm_em}}.
 #'
 #' @examples
 #' # Matrix input

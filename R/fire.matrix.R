@@ -19,6 +19,7 @@ fire.matrix <- function(X, Y, dat_T,
     cores = NULL,
     asymptote = TRUE,
     epsilon = 1,
+    fast_brownian = TRUE,
     tol = 1e-12
   )
   # Override defaults with user-supplied control parameters
@@ -79,47 +80,39 @@ fire.matrix <- function(X, Y, dat_T,
   d <- ncol(X)
   Index <- matrix(1:d, ncol = 1)
 
-  # precompute G
-  G = gmat(kernels = kernels, kernels_params = kernels_params, dat = dat_T, center = center, std = std)
+  if (!is.logical(con$fast_brownian) || length(con$fast_brownian) != 1L ||
+      is.na(con$fast_brownian)) stop("control$fast_brownian must be TRUE or FALSE.")
 
-  # The training distances and unscaled observation kernel are fixed across starts.
-  nmat <- Kronecker_norm_mat(X = X, G = G, alpha = c(1), constant = constant_g,
-                             Index = Index, os_type = os_type, cores = cores,
-                             sample_id = 1, tol = tol)
-  base_gram <- iprior_base_gram(nmat, kernel_iprior, iprior_param)
-  H.tilde <- base_gram
-  # Historically the linear offset is used for fitting only.
-  if (kernel_iprior == "linear") H.tilde <- H.tilde + iprior_param
-  if (constant_h) H.tilde <- 1 + H.tilde
-
-  # If asymptote is TRUE, use pre_initial to get initial points
-  if (asymptote) {
-    pre_init_result = pre_initial(X = X, Y = Y, dat_T = dat_T,
-                                  kernels = kernels, kernels_params = kernels_params,
-                                  center = center, std = std, G = G,
-                                  Index = Index, kernel_iprior = kernel_iprior, iprior_param = iprior_param,
-                                  constant_g = constant_g, constant_h = constant_h,
-                                  os_type = os_type, cores = cores,
-                                  sample_id = 1, epsilon = epsilon, base_gram = base_gram)
-    init_points = list(
-      list(lambda = pre_init_result$lambda[1], noise = pre_init_result$lambda[2]),
-      list(lambda = pre_init_result$sigma[1], noise = pre_init_result$sigma[2])
-    )
-  } else {
-    # Use par_init if provided, otherwise default values
-    if (is.null(par_init)) {
-      init_points = list(list(lambda = 1, noise = 1))
-    } else {
-      # Check if par_init is a list of vectors
-      if (is.list(par_init)) {
-        # If par_init is a list of vectors, convert it to a list of lists
-        init_points = lapply(par_init, function(x) list(lambda = x[1], noise = x[2]))
+  # Both solvers use the same observation kernel, starts and selection rule.
+  prepare_fit <- function(nmat, spectral = FALSE) {
+    base_gram <- iprior_base_gram(nmat, kernel_iprior, iprior_param)
+    H.tilde <- base_gram
+    if (kernel_iprior == "linear") H.tilde <- H.tilde + iprior_param
+    if (constant_h) H.tilde <- 1 + H.tilde
+    decomp <- if (spectral) eigen(H.tilde, symmetric = TRUE)
+    if (asymptote) {
+      # The original linear initializer excludes the fitting offset.
+      same_init_gram <- kernel_iprior != "linear" || isTRUE(iprior_param == 0)
+      initial <- if (spectral && same_init_gram) {
+        iprior_initial_from_spectrum(decomp, Y, epsilon)
       } else {
-        # If par_init is a vector, use it directly
-        init_points = list(list(lambda = par_init[1], noise = par_init[2]))
+        pre_initial(X, Y, dat_T, kernels, kernels_params, center = center, std = std,
+                    Index = Index, kernel_iprior = kernel_iprior, iprior_param = iprior_param,
+                    constant_g = constant_g, constant_h = constant_h, os_type = os_type,
+                    cores = cores, sample_id = 1, epsilon = epsilon, base_gram = base_gram)
       }
+      starts <- list(list(lambda = initial$lambda[1], noise = initial$lambda[2]),
+                     list(lambda = initial$sigma[1], noise = initial$sigma[2]))
+    } else if (is.null(par_init)) {
+      starts <- list(list(lambda = 1, noise = 1))
+    } else if (is.list(par_init)) {
+      starts <- lapply(par_init, function(x) list(lambda = x[1], noise = x[2]))
+    } else {
+      starts <- list(list(lambda = par_init[1], noise = par_init[2]))
     }
+    list(B = H.tilde, starts = starts, decomp = decomp)
   }
+
   # Function to run EM for a single initial point
   run_EM = function(init) {
     lambda = init$lambda
@@ -200,8 +193,44 @@ fire.matrix <- function(X, Y, dat_T,
                 diff.loglik = diff.loglik))
   }
 
-  # Run EM for all initial points
-  results = lapply(init_points, run_EM)
+  # A matrix row is one sampled curve. Only the exact Brownian domain
+  # kernel on a numerically suitable grid can use weighted first differences.
+  cache <- NULL
+  if (con$fast_brownian && is.numeric(X) && is.null(dim(Y)) && N >= 2L &&
+      length(os_type) == 1L && os_type %in% c("Apple", "Windows") &&
+      length(cores) == 1L && is.finite(cores) && cores >= 1L &&
+      all(is.finite(Y)) && all(is.finite(X))) {
+    metric <- fire_brownian_grid(kernels, kernels_params, dat_T, std, d)
+    if (!is.null(metric)) {
+      features <- fire_brownian_features(X, metric)
+      nmat <- if (!is.null(features)) fire_brownian_train_d2(features)
+      if (!is.null(nmat)) {
+        candidate <- tryCatch({
+          setup <- prepare_fit(nmat, spectral = TRUE)
+          scores <- drop(crossprod(setup$decomp$vectors, Y))
+          lapply(setup$starts, brownian_em_start, decomp = setup$decomp,
+                 scores = scores, maxiter = maxiter, stop.eps = stop.eps)
+        }, error = function(e) NULL)
+        if (length(candidate) && !any(vapply(candidate, is.null, logical(1)))) {
+          results <- candidate
+          init_points <- setup$starts
+          cache <- list(B = setup$B, nmat = nmat, metric = metric, features = features)
+        }
+      }
+    }
+  }
+
+  if (is.null(cache)) {
+    G <- gmat(kernels = kernels, kernels_params = kernels_params, dat = dat_T,
+              center = center, std = std)
+    nmat <- Kronecker_norm_mat(X = X, G = G, alpha = c(1), constant = constant_g,
+                               Index = Index, os_type = os_type, cores = cores,
+                               sample_id = 1, tol = tol)
+    setup <- prepare_fit(nmat)
+    H.tilde <- setup$B
+    init_points <- setup$starts
+    results <- lapply(init_points, run_EM)
+  }
 
   # Select the result with the maximum log-likelihood
   max_loglik_index = which.max(sapply(results, function(res) max(res$mloglik, na.rm = TRUE)))
@@ -250,6 +279,7 @@ fire.matrix <- function(X, Y, dat_T,
     dimensions = dim(X),
     call = match.call(),
     timestamp = Sys.time(),
+    solver = if (is.null(cache)) "dense" else "brownian",
     training_data = X,
     original_response = Y,
     kernels = kernels,
@@ -272,6 +302,7 @@ fire.matrix <- function(X, Y, dat_T,
       final_change = abs(best_result$diff.loglik)
     )
   )
+  if (!is.null(cache)) attr(output, "brownian_cache") <- cache
   output
 
 }

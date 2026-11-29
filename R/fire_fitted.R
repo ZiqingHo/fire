@@ -70,39 +70,44 @@ fitted.fire_matrix <- function(object, interval = FALSE, level = 0.05, n.grid = 
   std <- attr(object, "std")
   intercept <- ifelse(is.null(attr(object, "intercept")), 0, attr(object, "intercept"))
 
-  # Reconstruct dimensions and matrices
   d <- ncol(X)
-  Index <- matrix(1:d, ncol = 1)
+  cache <- attr(object, "brownian_cache", exact = TRUE)
+  if (!is.null(cache)) {
+    nmat <- cache$nmat
+    H.tilde <- cache$B
+  } else {
+    Index <- matrix(1:d, ncol = 1)
 
-  G <- gmat(kernels = kernels,
-            kernels_params = kernels_params,
-            dat = dat_T,
-            center = center, std = std)
+    G <- gmat(kernels = kernels,
+              kernels_params = kernels_params,
+              dat = dat_T,
+              center = center, std = std)
 
-  nmat <- Kronecker_norm_mat(X = X,
-                             G = G,
-                             alpha = c(1),
-                             constant = constant_g,
-                             Index = Index,
-                             os_type = attr(object, "os_type"),
-                             cores = attr(object, "cores"),
-                             sample_id = 1)
+    nmat <- Kronecker_norm_mat(X = X,
+                               G = G,
+                               alpha = c(1),
+                               constant = constant_g,
+                               Index = Index,
+                               os_type = attr(object, "os_type"),
+                               cores = attr(object, "cores"),
+                               sample_id = 1)
 
-  # Generate Gram matrix
-  if (kernel_iprior == 'cfbm') {
-    if (is.null(iprior_param)) iprior_param <- 0.5
-    H.tilde <- cfbm_rkhs_kron(nmat = nmat, Hurst = iprior_param)
-  } else if (kernel_iprior == 'rbf') {
-    if (is.null(iprior_param)) iprior_param <- 1
-    H.tilde <- rbf_rkhs_kron(nmat = nmat, lengthscale = iprior_param)
-  } else if (kernel_iprior == 'linear') {
-    H.tilde <- nmat + iprior_param
-  } else if (kernel_iprior == 'poly') {
-    H.tilde <- (nmat + iprior_param[2])^iprior_param[1]
-  }
+    # Generate Gram matrix
+    if (kernel_iprior == 'cfbm') {
+      if (is.null(iprior_param)) iprior_param <- 0.5
+      H.tilde <- cfbm_rkhs_kron(nmat = nmat, Hurst = iprior_param)
+    } else if (kernel_iprior == 'rbf') {
+      if (is.null(iprior_param)) iprior_param <- 1
+      H.tilde <- rbf_rkhs_kron(nmat = nmat, lengthscale = iprior_param)
+    } else if (kernel_iprior == 'linear') {
+      H.tilde <- nmat + iprior_param
+    } else if (kernel_iprior == 'poly') {
+      H.tilde <- (nmat + iprior_param[2])^iprior_param[1]
+    }
 
-  if (constant_h) {
-    H.tilde <- 1 + H.tilde
+    if (constant_h) {
+      H.tilde <- 1 + H.tilde
+    }
   }
 
   # Calculate fitted values and metrics
@@ -168,15 +173,29 @@ fitted.fire_matrix <- function(object, interval = FALSE, level = 0.05, n.grid = 
       X.grid <- matrix(rep(fix_at, each = n.grid), nrow = n.grid, byrow = FALSE)
       X.grid[, j] <- xj.grid
 
-      nmat.cross <- Kronecker_norm_cross(Xtrain = X,
-                                         Xnew = X.grid,
-                                         G = G,
-                                         alpha = c(1),
-                                         constant = constant_g,
-                                         Index = Index,
-                                         os_type =  attr(object, "os_type"),
-                                         cores = attr(object, "cores"),
-                                         sample_id = 1)
+      if (!is.null(cache)) {
+        features <- fire_brownian_features(X.grid, cache$metric)
+        nmat.cross <- fire_brownian_cross_d2(cache$features, features)
+        if (is.null(nmat.cross)) {
+          # A user-supplied fixed grid value can exceed the transform's numeric range.
+          legacy <- object
+          attr(legacy, "brownian_cache") <- NULL
+          result <- fitted.fire_matrix(legacy, interval = interval, level = level,
+                                       n.grid = n.grid, fixed = fixed, ...)
+          result$model <- object
+          return(result)
+        }
+      } else {
+        nmat.cross <- Kronecker_norm_cross(Xtrain = X,
+                                           Xnew = X.grid,
+                                           G = G,
+                                           alpha = c(1),
+                                           constant = constant_g,
+                                           Index = Index,
+                                           os_type =  attr(object, "os_type"),
+                                           cores = attr(object, "cores"),
+                                           sample_id = 1)
+      }
 
       # Generate cross kernel matrix
       if (kernel_iprior == 'cfbm') {

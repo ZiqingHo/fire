@@ -72,32 +72,44 @@ predict.fire_matrix <- function(object, newdata, Ynew = NULL,
     stop("Ynew length must match number of rows in newdata")
   }
 
-  # Reconstruct dimensions
-  d <- ncol(X_train)
-  Index <- matrix(1:d, ncol = 1)
+  cache <- attr(object, "brownian_cache", exact = TRUE)
+  if (!is.null(cache) && is.numeric(newdata) && nrow(newdata) > 0L && all(is.finite(newdata))) {
+    features <- fire_brownian_features(newdata, cache$metric)
+    nmat.cross <- fire_brownian_cross_d2(cache$features, features)
+  } else {
+    nmat.cross <- NULL
+  }
+  if (!is.null(nmat.cross)) {
+    nmat <- cache$nmat
+  } else {
+    cache <- NULL
+    # Reconstruct dimensions
+    d <- ncol(X_train)
+    Index <- matrix(1:d, ncol = 1)
 
-  # Construct kernel matrices
-  G <- gmat(kernels = kernels,
-            kernels_params = kernels_params,
-            dat = dat_T,
-            center = center, std = std)
+    # Construct kernel matrices
+    G <- gmat(kernels = kernels,
+              kernels_params = kernels_params,
+              dat = dat_T,
+              center = center, std = std)
 
-  nmat <- Kronecker_norm_mat(X = X_train,
-                             G = G,
-                             alpha = c(1),
-                             constant = constant_g,
-                             Index = Index,
-                             os_type = os_type, cores = cores,
-                             sample_id = 1)
+    nmat <- Kronecker_norm_mat(X = X_train,
+                               G = G,
+                               alpha = c(1),
+                               constant = constant_g,
+                               Index = Index,
+                               os_type = os_type, cores = cores,
+                               sample_id = 1)
 
-  nmat.cross <- Kronecker_norm_cross(Xtrain = X_train,
-                                     Xnew = newdata,
-                                     G = G,
-                                     alpha = c(1),
-                                     constant = constant_g,
-                                     Index = Index,
-                                     os_type = os_type, cores = cores,
-                                     sample_id = 1)
+    nmat.cross <- Kronecker_norm_cross(Xtrain = X_train,
+                                       Xnew = newdata,
+                                       G = G,
+                                       alpha = c(1),
+                                       constant = constant_g,
+                                       Index = Index,
+                                       os_type = os_type, cores = cores,
+                                       sample_id = 1)
+  }
 
   # Generate cross kernel matrix
   if (kernel_iprior == 'cfbm') {
@@ -129,21 +141,25 @@ predict.fire_matrix <- function(object, newdata, Ynew = NULL,
     sigma2 <- noise^2
     Hcross <- lambda^2 * Hcross.tilde
 
-    # Generate Gram matrix
-    if (kernel_iprior == 'cfbm') {
-      if (is.null(iprior_param)) iprior_param <- 0.5
-      H.tilde <- cfbm_rkhs_kron(nmat = nmat, Hurst = iprior_param)
-    } else if (kernel_iprior == 'rbf') {
-      if (is.null(iprior_param)) iprior_param <- 1
-      H.tilde <- rbf_rkhs_kron(nmat = nmat, lengthscale = iprior_param)
-    } else if (kernel_iprior == 'linear') {
-      H.tilde <- nmat + iprior_param
-    } else if (kernel_iprior == 'poly'){
-      H.tilde <- (nmat + iprior_param[2])^iprior_param[1]
-    }
+    if (!is.null(cache)) {
+      H.tilde <- cache$B
+    } else {
+      # Generate Gram matrix
+      if (kernel_iprior == 'cfbm') {
+        if (is.null(iprior_param)) iprior_param <- 0.5
+        H.tilde <- cfbm_rkhs_kron(nmat = nmat, Hurst = iprior_param)
+      } else if (kernel_iprior == 'rbf') {
+        if (is.null(iprior_param)) iprior_param <- 1
+        H.tilde <- rbf_rkhs_kron(nmat = nmat, lengthscale = iprior_param)
+      } else if (kernel_iprior == 'linear') {
+        H.tilde <- nmat + iprior_param
+      } else if (kernel_iprior == 'poly'){
+        H.tilde <- (nmat + iprior_param[2])^iprior_param[1]
+      }
 
-    if(constant_h){
-      H.tilde <- 1 + H.tilde
+      if(constant_h){
+        H.tilde <- 1 + H.tilde
+      }
     }
     H <- lambda^2 * H.tilde
     n <- length(Y_train)

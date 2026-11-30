@@ -232,27 +232,26 @@ predict.fire_tensor <- function(object, newdata, Ynew = NULL,
 
   alpha_params = rep(alpha, length(kernels))
 
-  Index <- create_index_matrix(dat_T)
-
-  # construct H matrix
-  G = gmat(kernels = kernels, kernels_params = kernels_params, dat = dat_T,
-           center = center, std = std)
-  nmat <- Kronecker_norm_mat(X = X_train,
-                             G = G,
-                             alpha = alpha_params,
-                             constant = constant_g,
-                             Index = Index,
-                             os_type = os_type, cores = cores,
-                             sample_id = sample_id)
-
-  nmat.cross <- Kronecker_norm_cross(Xtrain = X_train,
-                                     Xnew = newdata,
-                                     G = G,
-                                     alpha = alpha_params,
-                                     constant = constant_g,
-                                     Index = Index,
-                                     os_type = os_type, cores = cores,
-                                     sample_id = sample_id)
+  cache <- attr(object, "tensor_brownian_cache", exact = TRUE)
+  nmat <- NULL
+  nmat.cross <- NULL
+  if (!is.null(cache)) {
+    nmat <- fire_tensor_brownian_train(cache, alpha_params)
+    if (!is.null(nmat)) {
+      samples <- if (is.list(newdata)) newdata else tensor_sample(newdata, sample_id)
+      nmat.cross <- fire_tensor_brownian_cross(cache, samples, alpha_params)
+    }
+  }
+  if (is.null(nmat.cross)) {
+    Index <- create_index_matrix(dat_T)
+    G <- gmat(kernels, kernels_params, dat_T, center = center, std = std)
+    nmat <- Kronecker_norm_mat(X_train, G, alpha_params, constant = constant_g,
+                               Index = Index, os_type = os_type, cores = cores,
+                               sample_id = sample_id)
+    nmat.cross <- Kronecker_norm_cross(X_train, newdata, G, alpha_params,
+                                       constant = constant_g, Index = Index,
+                                       os_type = os_type, cores = cores, sample_id = sample_id)
+  }
 
   # Generate cross kernel matrix
   if (kernel_iprior == 'cfbm') {

@@ -21,6 +21,7 @@ fire.tensor <- function(X, Y, dat_T,
     asymptote = TRUE,
     sample_id = 1,
     epsilon = 1,
+    fast_brownian = TRUE,
     tol = 1e-12
   )
   # Override defaults with user-supplied control parameters
@@ -100,10 +101,18 @@ fire.tensor <- function(X, Y, dat_T,
     }
   }
 
-  Index <- create_index_matrix(dat_T)
-
-  # precompute kernel matrices G_m's
-  G <- gmat(kernels = kernels, kernels_params = kernels_params, dat = dat_T, center = center, std = std)
+  if (!is.logical(con$fast_brownian) || length(con$fast_brownian) != 1L ||
+      is.na(con$fast_brownian)) stop("control$fast_brownian must be TRUE or FALSE.")
+  cache <- NULL
+  if (con$fast_brownian && length(kernels) == 2L && length(X) == N &&
+      N >= 2L && length(os_type) == 1L && os_type %in% c("Apple", "Windows") &&
+      length(cores) == 1L && is.finite(cores) && cores >= 1L) {
+    cache <- fire_tensor_brownian_cache(X, kernels, kernels_params, dat_T, std, constant_g, tol)
+  }
+  # The Kronecker fallback may be needed only at some trial scales. Build its
+  # domain matrices and index once, on the first call that actually needs them.
+  delayedAssign("Index", create_index_matrix(dat_T))
+  delayedAssign("G", gmat(kernels, kernels_params, dat_T, center = center, std = std))
 
   if(is.null(par_init)){
     if(asymptote == F){
@@ -112,13 +121,20 @@ fire.tensor <- function(X, Y, dat_T,
       alpha_init = 1 # set alpha1 = alpha2 = alpha3
       init_points = list(list(lambda = tau, noise = noise))
     }else{
+      base_gram <- NULL
+      if (!is.null(cache)) {
+        initial_distances <- fire_tensor_brownian_train(cache, c(1, 1))
+        if (!is.null(initial_distances)) {
+          base_gram <- iprior_base_gram(initial_distances, kernel_iprior, iprior_param)
+        }
+      }
       pre_init_result = pre_initial(X = X, Y = Y, dat_T = dat_T,
                                     kernels = kernels, kernels_params = kernels_params,
                                     center = center, std = std, G = G,
                                     Index = Index, kernel_iprior = kernel_iprior, iprior_param = iprior_param,
                                     constant_g = constant_g, constant_h = constant_h,
                                     os_type = os_type, cores = cores,
-                                    sample_id = sample_id, epsilon = epsilon)
+                                    sample_id = sample_id, epsilon = epsilon, base_gram = base_gram)
       init_points = list(
         list(lambda = pre_init_result$lambda[1], noise = pre_init_result$lambda[2]),
         list(lambda = pre_init_result$sigma[1], noise = pre_init_result$sigma[2])
@@ -152,7 +168,7 @@ fire.tensor <- function(X, Y, dat_T,
       if(niter == 0){
         alpha = rep(alpha_init, length(kernels))
 
-        nmat = Kronecker_norm_mat(X = X, G = G,
+        nmat = fire_tensor_distances(cache, X = X, G = G,
                                   alpha = alpha, constant = constant_g,
                                   Index = Index, os_type = os_type, cores = cores, sample_id = sample_id, tol = tol)
 
@@ -189,7 +205,7 @@ fire.tensor <- function(X, Y, dat_T,
       }
 
       ## optimization wrt alpha (alpha 1 = alpha2 = alpha3)
-      res = optim(par = alpha_init, fn = Qfun_tensor,
+      res = optim(par = alpha_init, fn = Qfun_tensor, cache = cache,
                   X = X, Y = Y , dat_T = dat_T,
                   G = G, kernels = kernels, kernels_params = kernels_params,
                   kernel_iprior = kernel_iprior, iprior_param = iprior_param,
@@ -202,7 +218,7 @@ fire.tensor <- function(X, Y, dat_T,
       alpha_init = alpha_est[niter + 1] = res$par
 
       alpha = rep(alpha_init, length(kernels))
-      nmat = Kronecker_norm_mat(X = X, G = G,
+      nmat = fire_tensor_distances(cache, X = X, G = G,
                                 alpha = alpha, constant = constant_g,
                                 Index = Index, os_type = os_type, cores = cores, sample_id = sample_id, tol = tol)
 
@@ -387,6 +403,8 @@ fire.tensor <- function(X, Y, dat_T,
     iprior_param = iprior_param,
     constant_g = constant_g,
     constant_h = constant_h,
+    solver = if (is.null(cache)) "kronecker" else "brownian_tensor",
+    tensor_brownian_cache = cache,
     dat_T = dat_T,
     center = center,
     std = std,
@@ -408,6 +426,16 @@ fire.tensor <- function(X, Y, dat_T,
 
 }
 
+# Distances from the four cached components are valid only while the original
+# solver would retain all mode eigenvalues at these scales.
+fire_tensor_distances <- function(cache, X, G, alpha, ...) {
+  if (!is.null(cache)) {
+    distances <- fire_tensor_brownian_train(cache, alpha)
+    if (!is.null(distances)) return(distances)
+  }
+  Kronecker_norm_mat(X = X, G = G, alpha = alpha, ...)
+}
+
 # Keep Qfun_tensor as an unexported internal function in the same file
 Qfun_tensor <- function(X, Y, dat_T,
                         G, kernels, kernels_params,
@@ -415,7 +443,7 @@ Qfun_tensor <- function(X, Y, dat_T,
                         tau, noise, alpha,
                         H.tilde = NULL, Index, W, w, constant_g = TRUE, constant_h = FALSE,
                         os_type = "Apple", cores = 1,
-                        sample_id = 1, tol = 1e-12){
+                        sample_id = 1, tol = 1e-12, cache = NULL){
 
   # sample size
   N = length(Y)
@@ -424,7 +452,7 @@ Qfun_tensor <- function(X, Y, dat_T,
 
   # use cfbm to construct gram matrix H without scale parameter tau
   if(is.null(H.tilde)){
-    nmat = Kronecker_norm_mat(X = X, G = G,
+    nmat = fire_tensor_distances(cache, X = X, G = G,
                               alpha = alpha, constant = constant_g,
                               Index = Index, os_type = os_type, cores = cores, sample_id = sample_id, tol = tol)
     if (kernel_iprior == 'cfbm') {

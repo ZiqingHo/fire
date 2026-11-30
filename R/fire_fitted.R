@@ -283,21 +283,15 @@ fitted.fire_tensor<- function(object,interval = FALSE, level = 0.05, ...) {
 
   alpha_params = rep(alpha, length(kernels))
 
-  Index <- create_index_matrix(dat_T)
-
-  G <- gmat(kernels = kernels,
-            kernels_params = kernels_params,
-            dat = dat_T,
-            center = center, std = std)
-
-  nmat <- Kronecker_norm_mat(X = X,
-                             G = G,
-                             alpha = alpha_params,
-                             constant = constant_g,
-                             Index = Index,
-                             os_type = attr(object, "os_type"),
-                             cores = attr(object, "cores"),
-                             sample_id = sample_id)
+  cache <- attr(object, "tensor_brownian_cache", exact = TRUE)
+  nmat <- if (!is.null(cache)) fire_tensor_brownian_train(cache, alpha_params)
+  if (is.null(nmat)) {
+    Index <- create_index_matrix(dat_T)
+    G <- gmat(kernels, kernels_params, dat_T, center = center, std = std)
+    nmat <- Kronecker_norm_mat(X, G, alpha_params, constant = constant_g,
+                               Index = Index, os_type = os_type, cores = attr(object, "cores"),
+                               sample_id = sample_id)
+  }
 
   # Generate Gram matrix
   if (kernel_iprior == 'cfbm') {
@@ -330,7 +324,7 @@ fitted.fire_tensor<- function(object,interval = FALSE, level = 0.05, ...) {
     noise <- tail(object$noise, 1)
     z = qnorm(1 - level/2)
     sigma2 = noise^2
-    H <- lambda^2 * H.tilde
+    H <- tau^2 * H.tilde
     n <- length(Y)
     Psi <- diag(n)/sigma2
     Vy <- H %*% H %*% Psi + Psi

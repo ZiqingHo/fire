@@ -33,7 +33,7 @@
 #'   \item{\code{os_type}: Operating system type for compatibility ("Apple" or "Windows", default "Apple")}
 #'   \item{\code{cores}: Number of cores for parallel computation (default: detectCores() - 1)}
 #'   \item{\code{asymptote}: Logical to use asymptotic initial values (default TRUE)}
-#'   \item{\code{fast_brownian}: Use the weighted-increment and spectral EM solver for eligible one-dimensional cfbm domain kernels with Hurst 0.5 (matrix inputs, default TRUE). Set FALSE to use the dense matrix solver.}
+#'   \item{\code{fast_brownian}: Enable Brownian shortcuts (default TRUE). Eligible curves use the weighted-increment and spectral EM solver. For matrix-valued observations, two cfbm domain kernels with Hurst 0.5 on increasing numeric grids and a constant term per mode allow four distance components to be cached. The tensor EM procedure uses these components at each domain scale. Set FALSE to use the original distance calculation.}
 #'   \item{\code{sample_id}: Which mode contains samples (default 1)}
 #'   \item{\code{epsilon}: Small positive constant in initialisation of EM algorithm (default 1)}
 #' }
@@ -46,7 +46,7 @@
 #' }
 #'
 #' @return An \code{fire_matrix} or \code{fire_tensor} object. The \code{print()} and \code{summary()} methods display the model information.
-#' For matrix fits, \code{attr(fit, "solver")} reports \code{"brownian"} or \code{"dense"}.
+#' For matrix fits, \code{attr(fit, "solver")} reports \code{"brownian"} or \code{"dense"}. For tensor fits it reports \code{"brownian_tensor"} when Brownian distance caching is enabled and \code{"kronecker"} otherwise. At scales where numerical truncation matters the cached solver uses the original Kronecker distance.
 #'
 #' @seealso \code{\link{kernels_fire}}, \code{\link{Manure}}, \code{\link{Housing}}
 #' For the Brownian solver, see \code{\link{fire_cfbm_geometry}} and \code{\link{fire_cfbm_em}}.

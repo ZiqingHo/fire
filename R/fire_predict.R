@@ -301,7 +301,7 @@ predict.fire_tensor <- function(object, newdata, Ynew = NULL,
     H <- tau^2 * H.tilde
     n <- length(Y_train)
     Psi <- diag(n)/sigma2
-    Vy <- H %*% H %*% Psi + Psi
+    Vy <- H %*% H %*% Psi + sigma2 * diag(n)
     Vy.inv <- solve(Vy)
     Sigma.new <- (Hcross) %*% (Psi - Psi %*% H %*% Vy.inv %*% t(H) %*% Psi) %*% t(Hcross) + sigma2
     se <- sqrt(diag(Sigma.new))
